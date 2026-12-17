@@ -1,0 +1,19 @@
+[project]
+name = "pump-activation"
+version = "0.1.0"
+description = "A facsimile of work I did for a remote pump activation feature."
+readme = "README.md"
+authors = [
+    { name = "Dephinain", email = "36282674+Dephinain@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi[standard]>=0.168.2",
+]
+
+[project.scripts]
+pump-activation = "pump_activation:main"
+
+[build-system]
+requires = ["uv_build>=0.13.17,<0.14.0"]
+build-backend = "uv_build"
