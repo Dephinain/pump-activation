@@ -4,8 +4,9 @@ from pydantic import BaseModel, Field, field_validator
 from pump_activation.broker import Broker, BrokerI
 from pump_activation.auth import TokenRequest, TokenResponse
 from pump_activation.auth_settings import AuthSettings, get_settings
+from pump_activation.project_enum import Topics, StoreStatus
+from pump_activation.store import Store, StoreI
 from typing import Annotated
-from enum import StrEnum
 from datetime import datetime, timezone
 import hashlib 
 import secrets
@@ -17,10 +18,6 @@ BACK_SIDE_MIN = 2001
 BACK_SIDE_MAX = 2032
 
 
-
-class Topics(StrEnum):
-    front_side_topic = "front-side-request"
-    back_side_topic = "back-side-request"
 
 class PumpRequest(BaseModel):
     transaction_id: str
@@ -39,6 +36,9 @@ security = HTTPBearer()
 
 async def get_broker() -> Broker:
     return BrokerI()
+
+async def get_store() -> Store:
+    return StoreI()
 
 def get_topic(terminal_number: int) -> Topics:
     if terminal_number >= FRONT_SIDE_MIN and terminal_number <= FRONT_SIDE_MAX:
@@ -92,7 +92,22 @@ async def get_auth_token(token_request: Annotated[TokenRequest, Form()], auth_se
     
 
 @app.post("/pump-activation", status_code=202, dependencies=[Depends(verify_token)])
-async def activate_pump(mqtt_broker: Annotated[Broker, Depends(get_broker, scope="lifespan")], pump_request: PumpRequest) -> PumpRequest:
-    await mqtt_broker.publish(get_topic(pump_request.terminal_number), pump_request)
-    return pump_request
+async def activate_pump(mqtt_broker: Annotated[Broker, Depends(get_broker, scope="lifespan")], idempotencty_store: Annotated[Store, Depends(get_store, scope="lifespan")] , pump_request: PumpRequest) -> PumpRequest:
+
+    storage_status = await idempotencty_store.store_response(pump_request.transaction_id, pump_request)
+
+    if storage_status == StoreStatus.new:
+        try:
+            await mqtt_broker.publish(get_topic(pump_request.terminal_number), pump_request)
+            return pump_request
+        except:
+            await idempotencty_store.remove_response(pump_request.transaction_id)
+            raise
+    elif storage_status == StoreStatus.duplicate:
+        return await idempotencty_store.get_response(pump_request.transaction_id)
+    elif storage_status == StoreStatus.conflict:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail= "Transaction ID is already in use for a different request."
+        )
 
