@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Depends, Form, HTTPException, status
+from fastapi import FastAPI, Depends, Form, HTTPException, status, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, field_validator
 from pump_activation.broker import Broker, BrokerI
@@ -8,9 +8,12 @@ from pump_activation.project_enum import Topics, StoreStatus
 from pump_activation.store import Store, StoreI
 from typing import Annotated
 from datetime import datetime, timezone
+import pump_activation.log_context as log_context
 import hashlib 
 import secrets
 import jwt
+import logging
+import uuid
 
 FRONT_SIDE_MIN = 1001
 FRONT_SIDE_MAX = 1032
@@ -33,6 +36,8 @@ class PumpRequest(BaseModel):
     
 app = FastAPI()
 security = HTTPBearer()
+log_context.configure_logging()
+logger = logging.getLogger(__name__)
 
 async def get_broker() -> Broker:
     return BrokerI()
@@ -64,6 +69,18 @@ def verify_token(credentials: Annotated[HTTPAuthorizationCredentials, Depends(se
         )
 
 
+@app.middleware("http")
+async def add_trace_id_context(request: Request, call_next):
+    if "X-Request-Id" in request.headers:
+        trace_id = request.headers["X-Request-Id"]
+    else:
+        trace_id = str(uuid.uuid4())
+
+    log_context.trace_id.set(trace_id)
+    response = await call_next(request)
+    response.headers["X-Request-Id"] = trace_id
+    return response
+
 
 
 @app.post("/token")
@@ -89,23 +106,27 @@ async def get_auth_token(token_request: Annotated[TokenRequest, Form()], auth_se
     response = TokenResponse(access_token=access_token, token_type="bearer", expires_in=int(auth_settings.token_lifetime.total_seconds()))
     return response
     
-    
 
 @app.post("/pump-activation", status_code=202, dependencies=[Depends(verify_token)])
 async def activate_pump(mqtt_broker: Annotated[Broker, Depends(get_broker, scope="lifespan")], idempotencty_store: Annotated[Store, Depends(get_store, scope="lifespan")] , pump_request: PumpRequest) -> PumpRequest:
-
+    log_context.transaction_id.set(pump_request.transaction_id)
     storage_status = await idempotencty_store.store_response(pump_request.transaction_id, pump_request)
+    topic = get_topic(pump_request.terminal_number)
 
     if storage_status == StoreStatus.new:
         try:
-            await mqtt_broker.publish(get_topic(pump_request.terminal_number), pump_request)
+            await mqtt_broker.publish(topic, pump_request)
+            logger.info("Successfully published transaction to %s", topic)
             return pump_request
         except:
             await idempotencty_store.remove_response(pump_request.transaction_id)
+            logger.exception("An issue has occurred during publishing the request to the POS.")
             raise
     elif storage_status == StoreStatus.duplicate:
+        logger.info("Replayed response.")
         return await idempotencty_store.get_response(pump_request.transaction_id)
     elif storage_status == StoreStatus.conflict:
+        logger.warning("A conflict between the requests attached has occurred.")
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail= "Transaction ID is already in use for a different request."
