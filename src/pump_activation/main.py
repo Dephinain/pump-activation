@@ -1,11 +1,11 @@
 from fastapi import FastAPI, Depends, Form, HTTPException, status, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field, field_validator
 from pump_activation.broker import Broker, BrokerI
 from pump_activation.auth import TokenRequest, TokenResponse
 from pump_activation.auth_settings import AuthSettings, get_settings
-from pump_activation.project_enum import Topics, StoreStatus
+from pump_activation.project_enum import StoreStatus
 from pump_activation.store import Store, StoreI
+from pump_activation.models import PumpRequest, get_topic
 from typing import Annotated
 from datetime import datetime, timezone
 import pump_activation.log_context as log_context
@@ -14,25 +14,6 @@ import secrets
 import jwt
 import logging
 import uuid
-
-FRONT_SIDE_MIN = 1001
-FRONT_SIDE_MAX = 1032
-BACK_SIDE_MIN = 2001
-BACK_SIDE_MAX = 2032
-
-
-
-class PumpRequest(BaseModel):
-    transaction_id: str
-    store_number: int
-    terminal_number: int = Field(ge = FRONT_SIDE_MIN, le = BACK_SIDE_MAX)
-    account_id: int
-    @field_validator("terminal_number")
-    @classmethod
-    def check_if_front_or_back_terminal(cls, terminal_number: int) -> int:
-        get_topic(terminal_number)
-        return terminal_number
-
     
 app = FastAPI()
 security = HTTPBearer()
@@ -44,14 +25,6 @@ async def get_broker() -> Broker:
 
 async def get_store() -> Store:
     return StoreI()
-
-def get_topic(terminal_number: int) -> Topics:
-    if terminal_number >= FRONT_SIDE_MIN and terminal_number <= FRONT_SIDE_MAX:
-        return Topics.front_side_topic
-    elif terminal_number >= BACK_SIDE_MIN and terminal_number <= BACK_SIDE_MAX:
-        return Topics.back_side_topic
-    else: 
-        raise ValueError(f"Invalid terminal input: Terminal must be of range {FRONT_SIDE_MIN} - {FRONT_SIDE_MAX} for front terminals. For kiosk terminals, {BACK_SIDE_MIN} - {BACK_SIDE_MAX}.")
 
 def create_token(auth_settings: AuthSettings) -> str:
     current_time = datetime.now(timezone.utc)
