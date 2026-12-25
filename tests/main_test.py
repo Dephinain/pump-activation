@@ -1,4 +1,6 @@
 from pump_activation.project_enum import Topics
+from pump_activation.main import create_token
+from datetime import timedelta
 import pytest
 
 @pytest.mark.parametrize("terminal_number, expected_topic", [(1001, Topics.front_side_topic), (2001, Topics.back_side_topic)])
@@ -39,3 +41,52 @@ def test_pump_authorization_same_trans_id_diff_body(client, broker, pump_body):
     result = client.post("/pump-activation", json=pump_body)
     assert result.status_code == 409
     assert len(broker.sent_messages) == 1
+
+def test_pump_authorization_no_token(auth_client, broker, pump_body):
+    result = auth_client.post("/pump-activation", json=pump_body)
+    assert result.status_code == 401
+    assert result.headers["WWW-Authenticate"] == "Bearer"
+    assert broker.sent_messages == []
+
+def test_pump_authorization_bad_token(auth_client, broker, pump_body):
+    token = "bad_token"
+    results = auth_client.post("/pump-activation", headers={"Authorization": f"Bearer {token}"}, json=pump_body)
+    assert results.status_code == 401
+    assert broker.sent_messages == []
+
+def test_pump_authorization_expired_token(auth_client, broker, settings, pump_body):
+    expired_settings = settings.model_copy(update={"token_lifetime":timedelta(hours=-1)})
+    token = create_token(expired_settings)
+    result = auth_client.post("/pump-activation", json=pump_body, headers={"Authorization": f"Bearer {token}"})
+    assert result.status_code == 401
+    assert broker.sent_messages == []
+
+def test_token_valid_credentials(auth_client, token_body):
+    result = auth_client.post("/token", data=token_body)
+    assert result.status_code == 200
+    assert result.json()["token_type"] == "bearer"
+    assert result.json()["expires_in"] == 100800
+
+def test_token_bad_grant_type(auth_client, token_body):
+    token_body["grant_type"] = "bad_type"
+    result = auth_client.post("/token", data=token_body)
+    assert result.status_code == 400
+    assert result.json()["detail"] == "Unsupported grant type"
+
+@pytest.mark.parametrize("client_id, client_secret", [("test_id", "bad_secret"), ("bad_id", "test_secret")])
+def test_token_bad_credentials(auth_client, token_body, client_id, client_secret):
+    token_body["client_id"] = client_id
+    token_body["client_secret"] = client_secret
+    result = auth_client.post("/token", data=token_body)
+    assert result.status_code == 401
+
+def test_token_and_pump_authorization_full(auth_client, broker, token_body, pump_body):
+    token_result = auth_client.post("/token", data=token_body)
+    token = token_result.json()["access_token"] 
+    pump_result = auth_client.post("/pump-activation", json=pump_body, headers={"Authorization": f"Bearer {token}"})
+
+    assert pump_result.status_code == 202
+    assert pump_result.json() == pump_body
+    assert len(broker.sent_messages) == 1
+    topic, _payload = broker.sent_messages[0]
+    assert topic == Topics.front_side_topic

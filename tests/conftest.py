@@ -36,3 +36,11 @@ def auth_client(broker, settings):
 @pytest.fixture
 def pump_body():
     return {"transaction_id": "string", "store_number": 0, "terminal_number": 1001, "account_id": 0}
+
+@pytest.fixture
+def token_body():
+    return {
+        "grant_type": "client_credentials",
+        "client_id": "test_id",
+        "client_secret": "test_secret"
+    }
