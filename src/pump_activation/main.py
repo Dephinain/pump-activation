@@ -81,9 +81,9 @@ async def get_auth_token(token_request: Annotated[TokenRequest, Form()], auth_se
     
 
 @app.post("/pump-activation", status_code=202, dependencies=[Depends(verify_token)])
-async def activate_pump(mqtt_broker: Annotated[Broker, Depends(get_broker, scope="lifespan")], idempotencty_store: Annotated[Store, Depends(get_store, scope="lifespan")] , pump_request: PumpRequest) -> PumpRequest:
+async def activate_pump(mqtt_broker: Annotated[Broker, Depends(get_broker, scope="lifespan")], idempotency_store: Annotated[Store, Depends(get_store, scope="lifespan")] , pump_request: PumpRequest) -> PumpRequest:
     log_context.transaction_id.set(pump_request.transaction_id)
-    storage_status = await idempotencty_store.store_response(pump_request.transaction_id, pump_request)
+    storage_status = await idempotency_store.store_response(pump_request.transaction_id, pump_request)
     topic = get_topic(pump_request.terminal_number)
 
     if storage_status == StoreStatus.new:
@@ -91,13 +91,13 @@ async def activate_pump(mqtt_broker: Annotated[Broker, Depends(get_broker, scope
             await mqtt_broker.publish(topic, pump_request)
             logger.info("Successfully published transaction to %s", topic)
             return pump_request
-        except:
-            await idempotencty_store.remove_response(pump_request.transaction_id)
+        except BaseException:
+            await idempotency_store.remove_response(pump_request.transaction_id)
             logger.exception("An issue has occurred during publishing the request to the POS.")
             raise
     elif storage_status == StoreStatus.duplicate:
         logger.info("Replayed response.")
-        return await idempotencty_store.get_response(pump_request.transaction_id)
+        return await idempotency_store.get_response(pump_request.transaction_id)
     elif storage_status == StoreStatus.conflict:
         logger.warning("A conflict between the requests attached has occurred.")
         raise HTTPException(

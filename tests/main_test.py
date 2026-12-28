@@ -1,3 +1,4 @@
+from pydantic import SecretStr
 from pump_activation.project_enum import Topics
 from pump_activation.main import create_token
 from datetime import timedelta
@@ -61,6 +62,14 @@ def test_pump_authorization_expired_token(auth_client, broker, settings, pump_bo
     assert result.status_code == 401
     assert broker.sent_messages == []
 
+def test_pump_authorization_invalid_key(auth_client, broker, settings,  pump_body):
+    bad_key = SecretStr("bad_key_with_a_ton_of_extra_junk")
+    bad_settings = settings.model_copy(update={"signing_key":bad_key})
+    token = create_token(bad_settings)
+    result = auth_client.post("/pump-activation", headers={"Authorization": f"Bearer {token}"}, json=pump_body)
+    assert result.status_code == 401
+    assert broker.sent_messages == []
+
 def test_token_valid_credentials(auth_client, token_body):
     result = auth_client.post("/token", data=token_body)
     assert result.status_code == 200
@@ -90,3 +99,17 @@ def test_token_and_pump_authorization_full(auth_client, broker, token_body, pump
     assert len(broker.sent_messages) == 1
     topic, _payload = broker.sent_messages[0]
     assert topic == Topics.front_side_topic
+
+def test_publish_failure(client_no_raise, failing_broker, pump_body):
+    failing_broker.fail_publish = True
+    pump_result = client_no_raise.post("/pump-activation", json=pump_body)
+    assert pump_result.status_code == 500
+    assert failing_broker.sent_messages == []
+    failing_broker.fail_publish = False
+    pump_result_success = client_no_raise.post("/pump-activation", json=pump_body)
+    assert pump_result_success.status_code == 202
+    assert pump_result_success.json() == pump_body
+    assert len(failing_broker.sent_messages) == 1
+    topic, _payload = failing_broker.sent_messages[0]
+    assert topic == Topics.front_side_topic
+    
