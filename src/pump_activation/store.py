@@ -12,7 +12,8 @@ class Store(Protocol):
          ...
     async def get_status(self, transaction_id: str) -> ActivationStatus | None:
         ...
-
+    async def update_status(self, transaction_id: str, status: ActivationStatus) -> None:
+         ...
 
 class StoreI():
     def __init__(self):
@@ -42,6 +43,10 @@ class StoreI():
               return self.request_list[transaction_id].activation_status
          else:
               return None
+
+    async def update_status(self, transaction_id: str, status: ActivationStatus) -> None:
+         if transaction_id in self.request_list:
+              self.request_list[transaction_id].activation_status = status
 
 
 @dataclass
