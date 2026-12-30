@@ -5,7 +5,7 @@ from pump_activation.auth import TokenRequest, TokenResponse
 from pump_activation.auth_settings import AuthSettings, get_settings
 from pump_activation.project_enum import StoreStatus
 from pump_activation.store import Store, StoreI
-from pump_activation.models import PumpRequest, get_topic
+from pump_activation.models import ActivationResponse, PumpRequest, get_topic
 from typing import Annotated
 from datetime import datetime, timezone
 import pump_activation.log_context as log_context
@@ -54,6 +54,19 @@ async def add_trace_id_context(request: Request, call_next):
     response.headers["X-Request-Id"] = trace_id
     return response
 
+
+@app.get("/pump-transaction-status/{transaction_id}", dependencies=[Depends(verify_token)])
+async def get_pump_transaction_status(transaction_id: str, idempotency_store: Annotated[Store, Depends(get_store, scope="lifespan")]) -> ActivationResponse:
+    log_context.transaction_id.set(transaction_id)
+    activation_status = await idempotency_store.get_status(transaction_id)
+    if activation_status is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Transaction ID not found. No transaction in flight."
+        )
+    
+    return ActivationResponse(transaction_id=transaction_id, activation_status=activation_status)
+    
 
 
 @app.post("/token")

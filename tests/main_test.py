@@ -1,5 +1,5 @@
 from pydantic import SecretStr
-from pump_activation.project_enum import Topics
+from pump_activation.project_enum import ActivationStatus, Topics
 from pump_activation.main import create_token
 from datetime import timedelta
 import pytest
@@ -112,4 +112,28 @@ def test_publish_failure(client_no_raise, failing_broker, pump_body):
     assert len(failing_broker.sent_messages) == 1
     topic, _payload = failing_broker.sent_messages[0]
     assert topic == Topics.front_side_topic
-    
+
+def test_get_pump_transaction_status_happy_path(client, pump_body):
+    post_result = client.post("/pump-activation", json=pump_body)
+    transaction_id = post_result.json()["transaction_id"]
+    get_result = client.get(f"/pump-transaction-status/{transaction_id}")
+    assert get_result.status_code == 200
+    assert get_result.json()["activation_status"] == ActivationStatus.pre_approved
+
+def test_get_pump_transaction_status_unknown_ID(client):
+    get_result = client.get("/pump-transaction-status/unknown_id")
+    assert get_result.status_code == 404
+    assert get_result.json()["detail"] == "Transaction ID not found. No transaction in flight."
+
+def test_get_pump_transaction_status_unauthorized(auth_client):
+    get_result = auth_client.get("/pump-transaction-status/unknown_id")
+    assert get_result.status_code == 401
+    assert get_result.json()["detail"] == "Not authenticated"
+
+def test_get_pump_transaction_status_publish_failure(client_no_raise, failing_broker, pump_body):
+    failing_broker.fail_publish = True
+    client_no_raise.post("/pump-activation", json=pump_body)
+    get_result = client_no_raise.get(f"/pump-transaction-status/{pump_body["transaction_id"]}")
+    assert get_result.status_code == 404
+    assert get_result.json()["detail"] == "Transaction ID not found. No transaction in flight."
+    failing_broker.fail_publish = False

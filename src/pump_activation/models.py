@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, field_validator
-from pump_activation.project_enum import Topics 
+from pump_activation.project_enum import Topics, ActivationStatus
 
 FRONT_SIDE_MIN = 1001
 FRONT_SIDE_MAX = 1032
@@ -16,6 +16,10 @@ class PumpRequest(BaseModel):
     def check_if_front_or_back_terminal(cls, terminal_number: int) -> int:
         get_topic(terminal_number)
         return terminal_number
+
+class ActivationResponse(BaseModel):
+    transaction_id: str
+    activation_status: ActivationStatus
 
 def get_topic(terminal_number: int) -> Topics:
     if terminal_number >= FRONT_SIDE_MIN and terminal_number <= FRONT_SIDE_MAX:
