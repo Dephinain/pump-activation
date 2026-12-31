@@ -65,6 +65,15 @@ def client_no_raise(failing_broker):
         yield test_client
     app.dependency_overrides.clear()
 
+@pytest.fixture
+def client_with_no_delay(broker):
+    app.dependency_overrides[get_broker] = lambda: broker
+    app.dependency_overrides[verify_token] = lambda: None
+    app.dependency_overrides[get_fake_pos] = lambda: FakePos(step_delay=0)
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
 
 @pytest.fixture
 def pump_body():

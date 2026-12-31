@@ -1,6 +1,7 @@
 from pydantic import SecretStr
 from pump_activation.project_enum import ActivationStatus, Topics
 from pump_activation.main import create_token
+from pump_activation.fake_pos import DECLINED_ACCOUNT, REVERSED_ACCOUNT, SYSTEM_ERROR_ACCOUNT
 from datetime import timedelta
 import pytest
 
@@ -137,3 +138,17 @@ def test_get_pump_transaction_status_publish_failure(client_no_raise, failing_br
     assert get_result.status_code == 404
     assert get_result.json()["detail"] == "Transaction ID not found. No transaction in flight."
     failing_broker.fail_publish = False
+
+@pytest.mark.parametrize("account_id, expected_status", [
+    (0, ActivationStatus.completed),
+    (DECLINED_ACCOUNT, ActivationStatus.declined),
+    (REVERSED_ACCOUNT, ActivationStatus.reversed),
+    (SYSTEM_ERROR_ACCOUNT, ActivationStatus.system_error),
+])
+def test_get_pump_transaction_status_no_delay(client_with_no_delay, pump_body, account_id, expected_status):
+    pump_body["account_id"] = account_id
+    post_result = client_with_no_delay.post("/pump-activation", json=pump_body)
+    transaction_id = post_result.json()["transaction_id"]
+    get_result = client_with_no_delay.get(f"/pump-transaction-status/{transaction_id}")
+    assert get_result.status_code == 200
+    assert get_result.json()["activation_status"] == expected_status
