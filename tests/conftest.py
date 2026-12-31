@@ -1,9 +1,11 @@
 import pytest
 from fastapi.testclient import TestClient
 from pump_activation.broker import BrokerI
-from pump_activation.main import app, get_broker, verify_token
+from pump_activation.main import app, get_broker, verify_token, get_fake_pos
 from pump_activation.auth_settings import AuthSettings, get_settings
 from pump_activation.models import PumpRequest
+from pump_activation.fake_pos import FakePos
+from pump_activation.store import Store
 
 class FailingBroker(BrokerI):
     def __init__(self):
@@ -15,6 +17,10 @@ class FailingBroker(BrokerI):
               raise Exception("Publish failed")
 
           await super().publish(topic, payload)
+
+class IdlePos(FakePos):
+    async def process(self, transaction_id: str, account_id: int, store: Store) -> None:
+        pass
 
 @pytest.fixture
 def broker():
@@ -36,6 +42,7 @@ def settings():
 def client(broker):
     app.dependency_overrides[get_broker] = lambda: broker
     app.dependency_overrides[verify_token] = lambda: None
+    app.dependency_overrides[get_fake_pos] = lambda: IdlePos()
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
@@ -44,6 +51,7 @@ def client(broker):
 def auth_client(broker, settings):
     app.dependency_overrides[get_broker] = lambda: broker
     app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_fake_pos] = lambda: IdlePos()
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
@@ -52,6 +60,7 @@ def auth_client(broker, settings):
 def client_no_raise(failing_broker):
     app.dependency_overrides[get_broker] = lambda: failing_broker
     app.dependency_overrides[verify_token] = lambda: None
+    app.dependency_overrides[get_fake_pos] = lambda: IdlePos()
     with TestClient(app, raise_server_exceptions=False) as test_client:
         yield test_client
     app.dependency_overrides.clear()

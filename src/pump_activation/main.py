@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Depends, Form, HTTPException, status, Request
+from fastapi import FastAPI, Depends, Form, HTTPException, status, Request, BackgroundTasks
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pump_activation.broker import Broker, BrokerI
 from pump_activation.auth import TokenRequest, TokenResponse
@@ -6,6 +6,7 @@ from pump_activation.auth_settings import AuthSettings, get_settings
 from pump_activation.project_enum import StoreStatus
 from pump_activation.store import Store, StoreI
 from pump_activation.models import ActivationResponse, PumpRequest, get_topic
+from pump_activation.fake_pos import FakePos
 from typing import Annotated
 from datetime import datetime, timezone
 import pump_activation.log_context as log_context
@@ -25,6 +26,9 @@ async def get_broker() -> Broker:
 
 async def get_store() -> Store:
     return StoreI()
+
+async def get_fake_pos() -> FakePos:
+    return FakePos()
 
 def create_token(auth_settings: AuthSettings) -> str:
     current_time = datetime.now(timezone.utc)
@@ -94,7 +98,7 @@ async def get_auth_token(token_request: Annotated[TokenRequest, Form()], auth_se
     
 
 @app.post("/pump-activation", status_code=202, dependencies=[Depends(verify_token)])
-async def activate_pump(mqtt_broker: Annotated[Broker, Depends(get_broker, scope="lifespan")], idempotency_store: Annotated[Store, Depends(get_store, scope="lifespan")] , pump_request: PumpRequest) -> PumpRequest:
+async def activate_pump(mqtt_broker: Annotated[Broker, Depends(get_broker, scope="lifespan")], idempotency_store: Annotated[Store, Depends(get_store, scope="lifespan")], fake_pos: Annotated[FakePos, Depends(get_fake_pos)], background_tasks: BackgroundTasks, pump_request: PumpRequest) -> PumpRequest:
     log_context.transaction_id.set(pump_request.transaction_id)
     storage_status = await idempotency_store.store_response(pump_request.transaction_id, pump_request)
     topic = get_topic(pump_request.terminal_number)
@@ -102,6 +106,7 @@ async def activate_pump(mqtt_broker: Annotated[Broker, Depends(get_broker, scope
     if storage_status == StoreStatus.new:
         try:
             await mqtt_broker.publish(topic, pump_request)
+            background_tasks.add_task(fake_pos.process, pump_request.transaction_id, pump_request.account_id, idempotency_store)
             logger.info("Successfully published transaction to %s", topic)
             return pump_request
         except BaseException:
